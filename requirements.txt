@@ -1,7 +1,7 @@
 # Core AI & Computer Vision (preserved compatible versions)
 numpy==1.26.4
 pandas==2.2.2
-opencv-python==4.10.0.84
+opencv-python-headless==4.10.0.84
 fer==22.4.0
 tensorflow==2.21.0
 keras==3.14.1

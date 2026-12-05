@@ -213,6 +213,52 @@ def _draw_face_annotation(
     )
 
 
+def _parse_valid_box(box: Any) -> tuple[int, int, int, int] | None:
+    """Validate a bounding box (list, tuple, or NumPy array) into (x, y, w, h)."""
+    if box is None or isinstance(box, (str, bytes, dict)):
+        return None
+    try:
+        arr = np.asarray(box)
+        if arr.ndim != 1 or arr.size != 4:
+            return None
+        if np.issubdtype(arr.dtype, np.bool_):
+            return None
+        numeric = arr.astype(np.float64)
+    except (TypeError, ValueError):
+        return None
+
+    if not bool(np.all(np.isfinite(numeric))):
+        return None
+
+    x, y, w, h = (int(numeric[0]), int(numeric[1]), int(numeric[2]), int(numeric[3]))
+    if w <= 0 or h <= 0:
+        return None
+    return (x, y, w, h)
+
+
+def _parse_valid_emotions(emotions: Any) -> dict[str, float] | None:
+    """Validate an emotions mapping and return normalized scores for all 7 emotions."""
+    if not isinstance(emotions, dict) or len(emotions) == 0:
+        return None
+
+    parsed: dict[str, float] = {}
+    for key, val in emotions.items():
+        if isinstance(val, bool) or val is None:
+            continue
+        try:
+            score = float(val)
+        except (TypeError, ValueError):
+            continue
+        if not bool(np.isfinite(score)):
+            continue
+        parsed[str(key).strip().lower()] = min(max(score, 0.0), 1.0)
+
+    if len(parsed) == 0:
+        return None
+
+    return {emo: float(parsed.get(emo, 0.0)) for emo in SUPPORTED_EMOTIONS}
+
+
 def detect_and_annotate_image(
     image_bgr: np.ndarray,
     use_mtcnn_fallback: bool = True,
@@ -238,10 +284,10 @@ def detect_and_annotate_image(
     fallback_warning: str | None = None
     used_mtcnn = False
 
-    if not raw_results and use_mtcnn_fallback:
+    if (raw_results is None or len(raw_results) == 0) and use_mtcnn_fallback:
         try:
             raw_results = get_fallback_detector().detect_emotions(image_bgr)
-            used_mtcnn = bool(raw_results)
+            used_mtcnn = raw_results is not None and len(raw_results) > 0
         except Exception:
             fallback_warning = (
                 "MTCNN fallback detector encountered an error; continuing with primary detection result."
@@ -249,33 +295,29 @@ def detect_and_annotate_image(
             raw_results = []
 
     # Sort valid faces left-to-right for stable Face 1, Face 2, Face 3 numbering
-    valid_results: list[dict[str, Any]] = []
-    for res in raw_results or []:
-        if not isinstance(res, dict):
-            continue
-        box = res.get("box")
-        emotions = res.get("emotions")
-        if not box or len(box) != 4 or not isinstance(emotions, dict) or not emotions:
-            continue
-        _, _, w, h = box
-        if int(w) <= 0 or int(h) <= 0:
-            continue
-        valid_results.append(res)
+    valid_entries: list[tuple[tuple[int, int, int, int], dict[str, float]]] = []
+    if raw_results is not None:
+        for res in raw_results:
+            if not isinstance(res, dict):
+                continue
+            parsed_box = _parse_valid_box(res.get("box"))
+            if parsed_box is None:
+                continue
+            parsed_emotions = _parse_valid_emotions(res.get("emotions"))
+            if parsed_emotions is None:
+                continue
+            valid_entries.append((parsed_box, parsed_emotions))
 
-    valid_results.sort(key=lambda r: (int(r["box"][0]), int(r["box"][1])))
+    valid_entries.sort(key=lambda item: (item[0][0], item[0][1]))
 
     rgb_image = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
     faces_payload: list[dict[str, Any]] = []
 
-    for idx, result in enumerate(valid_results, start=1):
-        raw_emotions = {str(k).lower(): float(v) for k, v in result["emotions"].items()}
-        # Ensure all 7 standard emotions are present for consistent dashboards & reports
-        emotions = {emo: float(raw_emotions.get(emo, 0.0)) for emo in SUPPORTED_EMOTIONS}
-
+    for idx, (parsed_box, emotions) in enumerate(valid_entries, start=1):
         emotion = max(emotions, key=emotions.get)
         confidence = float(emotions[emotion])
 
-        x, y, w, h = [int(v) for v in result["box"]]
+        x, y, w, h = parsed_box
         face_id = f"Face {idx}"
 
         _draw_face_annotation(

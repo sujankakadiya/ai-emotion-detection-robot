@@ -2,11 +2,20 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 
 import streamlit as st
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+_DEFAULT_PROVIDER_MODELS: dict[str, str] = {
+    "gemini": DEFAULT_GEMINI_MODEL,
+    "openai": "gpt-4o-mini",
+    "groq": "llama-3.3-70b-versatile",
+}
 
 _PLACEHOLDER_KEYS = {
     "",
@@ -52,9 +61,9 @@ def detect_ai_provider_config() -> dict[str, Any]:
     groq_key = _read_secret_or_env("GROQ_API_KEY")
 
     candidates = [
-        ("gemini", gemini_key, custom_model or "gemini-2.5-flash"),
-        ("openai", openai_key, custom_model or "gpt-4o-mini"),
-        ("groq", groq_key, custom_model or "llama-3.3-70b-versatile"),
+        ("gemini", gemini_key, custom_model or _DEFAULT_PROVIDER_MODELS["gemini"]),
+        ("openai", openai_key, custom_model or _DEFAULT_PROVIDER_MODELS["openai"]),
+        ("groq", groq_key, custom_model or _DEFAULT_PROVIDER_MODELS["groq"]),
     ]
 
     if preferred:
@@ -207,6 +216,20 @@ def build_deterministic_fallback_reply(
     return "\n".join(parts)
 
 
+def _redact_sensitive(text: str, api_key: str | None = None) -> str:
+    """Redact API keys and bearer tokens from diagnostic error strings."""
+    cleaned = str(text or "")
+    if api_key:
+        cleaned = cleaned.replace(api_key, "[REDACTED_KEY]")
+    cleaned = re.sub(
+        r"(AIza[0-9A-Za-z_\-]+|AQ\.[0-9A-Za-z_\-\.]+|sk-[0-9A-Za-z_\-]+|gsk_[0-9A-Za-z_\-]+)",
+        "[REDACTED_KEY]",
+        cleaned,
+    )
+    cleaned = re.sub(r"(Bearer\s+)[0-9A-Za-z_\-\.]+", r"\1[REDACTED]", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
 def _call_gemini(api_key: str, model: str, prompt: str, timeout_seconds: float) -> str:
     from google import genai
     from google.genai import types
@@ -222,8 +245,10 @@ def _call_gemini(api_key: str, model: str, prompt: str, timeout_seconds: float) 
             system_instruction=_SYSTEM_PROMPT,
             temperature=0.5,
             max_output_tokens=600,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         ),
     )
+
     text = getattr(response, "text", None)
     if not isinstance(text, str) or not text.strip():
         raise ValueError("AI provider returned an empty or invalid response.")
@@ -344,15 +369,57 @@ def generate_assistant_response(
             "error": "The AI provider timed out. Please try again in a moment.",
         }
     except Exception as exc:
-        err_str = str(exc).lower()
-        logger.warning("AI assistant request failed for provider %s: %s", provider, type(exc).__name__)
-        if "timeout" in err_str or "timed out" in err_str:
+        status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+        api_status = getattr(exc, "status", None)
+        raw_reason = getattr(exc, "message", None) or str(exc)
+        safe_reason = _redact_sensitive(raw_reason, api_key=api_key)
+        err_lower = safe_reason.lower()
+
+        logger.warning(
+            "AI assistant request failed for provider=%s model=%s type=%s http_code=%s api_status=%s reason=%s",
+            provider,
+            model,
+            type(exc).__name__,
+            status_code,
+            api_status,
+            safe_reason[:240],
+        )
+
+        if "timeout" in err_lower or "timed out" in err_lower:
             msg = "The AI provider request timed out. Please try again."
-        elif "401" in err_str or "403" in err_str or "api key" in err_str or "invalid" in err_str and "key" in err_str:
-            msg = "AI provider authentication failed. Please check your configured API key in Streamlit secrets."
-        elif "429" in err_str or "rate limit" in err_str or "quota" in err_str:
-            msg = "AI provider rate limit reached. Please wait briefly and try again."
-        elif "empty or invalid" in err_str or "no completion" in err_str:
+        elif (
+            status_code == 401
+            or "unauthenticated" in str(api_status or "").lower()
+            or "api_key_invalid" in err_lower
+            or "api key not valid" in err_lower
+        ):
+            msg = "AI provider authentication failed (HTTP 401). Please verify your API key in Streamlit secrets."
+        elif status_code == 403 or "permission_denied" in str(api_status or "").lower():
+            msg = (
+                "AI provider permission denied (HTTP 403). "
+                "Please ensure your API key has permission to call the Generative Language API."
+            )
+        elif status_code == 404 or "not_found" in str(api_status or "").lower():
+            msg = (
+                f"The configured AI model ('{model}') was not found or is unavailable (HTTP 404). "
+                "Check AI_MODEL in Streamlit secrets or use the default model."
+            )
+        elif (
+            status_code == 429
+            or "resource_exhausted" in str(api_status or "").lower()
+            or "rate limit" in err_lower
+            or "quota" in err_lower
+        ):
+            msg = "AI provider quota or rate limit exceeded (HTTP 429). Please wait briefly and try again."
+        elif (
+            status_code == 400
+            or "invalid_argument" in str(api_status or "").lower()
+            or "failed_precondition" in str(api_status or "").lower()
+        ):
+            msg = "The AI provider rejected the request (HTTP 400). Please check your request parameters and API key."
+        elif isinstance(status_code, int) and 500 <= status_code < 600:
+            msg = f"The AI provider service is temporarily unavailable (HTTP {status_code}). Please try again shortly."
+        elif "empty or invalid" in err_lower or "no completion" in err_lower:
             msg = "The AI provider returned an invalid or empty response. Please try again."
         else:
             msg = "Unable to reach the AI provider right now. Please check your connection or try again later."

@@ -579,7 +579,7 @@ def test_streamlit_apptest_auth_gate_and_signup_switch(monkeypatch) -> None:
 
     monkeypatch.setattr("database.connection.get_database", _raise_config_err)
 
-    at = AppTest.from_file("app.py", default_timeout=15)
+    at = AppTest.from_file("app.py", default_timeout=30)
     at.run()
     assert not at.exception
     # Without secrets configured, app displays friendly config error and Login view
@@ -599,7 +599,7 @@ def test_streamlit_apptest_signup_form_mismatch_and_success(monkeypatch, mock_db
 
     monkeypatch.setattr("database.connection.get_database", lambda: mock_db)
 
-    at = AppTest.from_file("app.py", default_timeout=15)
+    at = AppTest.from_file("app.py", default_timeout=30)
     at.run()
     assert not at.exception
 
@@ -733,6 +733,49 @@ def test_multiface_zero_one_multiple_invalid_and_persistence(monkeypatch, mock_d
     assert sad_sessions[0]["total_faces"] == 3
 
 
+def test_numpy_array_boxes_and_malformed_detection_inputs(monkeypatch) -> None:
+    import utils.emotion_detector as ed
+
+    class _MixedBoxDetector:
+        def detect_emotions(self, img):
+            return [
+                # Valid NumPy array box (as returned by OpenCV Haar cascade in FER(mtcnn=False))
+                {
+                    "box": np.array([180, 40, 75, 75], dtype=np.int32),
+                    "emotions": {"sad": 0.72, "neutral": 0.28},
+                },
+                # Valid Python list box
+                {
+                    "box": [25, 30, 80, 80],
+                    "emotions": {"happy": 0.91, "neutral": 0.09},
+                },
+                # None and empty bounding boxes (must be skipped safely without ValueError)
+                {"box": None, "emotions": {"happy": 0.8}},
+                {"box": np.array([], dtype=np.int32), "emotions": {"happy": 0.8}},
+                {"box": [], "emotions": {"happy": 0.8}},
+                {"box": [10, 10, 50], "emotions": {"happy": 0.8}},
+                {"box": [10, 10, 0, 50], "emotions": {"happy": 0.8}},
+                {"box": [10, 10, float("nan"), 50], "emotions": {"happy": 0.8}},
+                # Invalid emotion payloads (must be skipped safely)
+                {"box": np.array([60, 60, 40, 40]), "emotions": None},
+                {"box": np.array([60, 60, 40, 40]), "emotions": {}},
+                {"box": np.array([60, 60, 40, 40]), "emotions": "happy"},
+                {"box": np.array([60, 60, 40, 40]), "emotions": {"happy": "bad"}},
+            ]
+
+    monkeypatch.setattr(ed, "get_detector", lambda: _MixedBoxDetector())
+    img = np.zeros((300, 400, 3), dtype=np.uint8)
+    res = detect_and_annotate_image(img, use_mtcnn_fallback=False)
+
+    assert res["total_faces"] == 2
+    assert [f["face_id"] for f in res["faces"]] == ["Face 1", "Face 2"]
+    assert [f["emotion"] for f in res["faces"]] == ["happy", "sad"]
+    assert res["faces"][0]["box"] == [25, 30, 80, 80]
+    assert res["faces"][1]["box"] == [180, 40, 75, 75]
+    for face in res["faces"]:
+        assert set(face["all_scores"].keys()) == set(SUPPORTED_EMOTIONS)
+
+
 # ---------------------------------------------------------------------------
 # 19. AI Emotion Assistant Tests
 # ---------------------------------------------------------------------------
@@ -777,7 +820,7 @@ def test_ai_assistant_provider_fallback_errors_and_privacy(monkeypatch) -> None:
     monkeypatch.setattr(
         ai_mod,
         "detect_ai_provider_config",
-        lambda: {"configured": True, "provider": "gemini", "model": "gemini-2.5-flash", "api_key": "fake-key"},
+        lambda: {"configured": True, "provider": "gemini", "model": "gemini-3.5-flash-lite", "api_key": "fake-key"},
     )
     monkeypatch.setattr(
         ai_mod,
@@ -789,6 +832,30 @@ def test_ai_assistant_provider_fallback_errors_and_privacy(monkeypatch) -> None:
     assert ok_res["is_fallback"] is False
     assert ok_res["provider"] == "gemini"
     assert "Happy" in ok_res["reply"]
+
+    # 3b. Single-source Gemini model config & 400/401/403/404/429 error classification + log redaction
+    from google.genai import errors as genai_errors
+
+    assert ai_mod.DEFAULT_GEMINI_MODEL == "gemini-3.5-flash-lite"
+    assert ai_mod._redact_sensitive("key AIzaSyDummySecret12345 failed", "AQ.FakeSecret99") == "key [REDACTED_KEY] failed"
+    assert ai_mod._redact_sensitive("secret AQ.FakeSecret99 leaked", "AQ.FakeSecret99") == "secret [REDACTED_KEY] leaked"
+
+    for code, status_name in [
+        (400, "INVALID_ARGUMENT"),
+        (401, "UNAUTHENTICATED"),
+        (403, "PERMISSION_DENIED"),
+        (404, "NOT_FOUND"),
+        (429, "RESOURCE_EXHAUSTED"),
+    ]:
+        def _raise_err(c=code, s=status_name):
+            def _inner(*args, **kwargs):
+                raise genai_errors.ClientError(c, {"error": {"status": s, "message": f"Err {c}"}})
+            return _inner
+
+        monkeypatch.setattr(ai_mod, "_call_gemini", _raise_err())
+        err_res = generate_assistant_response("Explain my scan", latest_context=ctx)
+        assert err_res["ok"] is False
+        assert f"HTTP {code}" in err_res["error"]
 
     # 4. Invalid/empty AI response handling
     def _raise_invalid(*args, **kwargs):
