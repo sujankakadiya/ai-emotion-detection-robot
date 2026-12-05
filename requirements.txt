@@ -1,7 +1,8 @@
-# Core AI & Computer Vision (preserved compatible versions)
+
+# Core AI & Computer Vision
 numpy==1.26.4
 pandas==2.2.2
-opencv-python-headless==4.10.0.84
+opencv-contrib-python==4.11.0.86
 fer==22.4.0
 tensorflow==2.21.0
 keras==3.14.1
@@ -25,7 +26,7 @@ dnspython>=2.6.0
 argon2-cffi>=23.1.0
 email-validator>=2.1.0
 
-# AI Emotion Assistant Providers (optional at runtime unless key is configured)
+# AI Emotion Assistant Providers
 google-genai>=1.0.0
 openai>=1.50.0
 groq>=0.11.0
