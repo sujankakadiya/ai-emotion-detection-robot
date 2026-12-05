@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import random
+import sys
+import traceback
 from typing import TYPE_CHECKING, Any
 
 import cv2
@@ -96,6 +98,14 @@ def _apply_keras3_patch(det: FER) -> FER:
     return det
 
 
+def _log_detector_exception(context: str, exc: Exception) -> str:
+    """Print full exception traceback to stderr for server logs and return a concise summary."""
+    print(f"[EmotionDetector] {context}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+    traceback.print_exc(file=sys.stderr)
+    sys.stderr.flush()
+    return f"{type(exc).__name__}: {exc}"
+
+
 @st.cache_resource
 def get_detector() -> FER:
     """Load and cache the primary Haar-cascade FER detector with Keras 3 patch."""
@@ -105,8 +115,9 @@ def get_detector() -> FER:
         det = FER(mtcnn=False)
         return _apply_keras3_patch(det)
     except Exception as exc:
+        detail = _log_detector_exception("Primary FER detector initialization failed", exc)
         raise EmotionDetectorError(
-            "Unable to initialize the FER emotion detector. Verify TensorFlow/Keras compatibility."
+            f"Unable to initialize the FER emotion detector ({detail})."
         ) from exc
 
 
@@ -119,8 +130,9 @@ def get_fallback_detector() -> FER:
         det = FER(mtcnn=True)
         return _apply_keras3_patch(det)
     except Exception as exc:
+        detail = _log_detector_exception("MTCNN fallback detector initialization failed", exc)
         raise EmotionDetectorError(
-            "Unable to initialize the MTCNN fallback detector."
+            f"Unable to initialize the MTCNN fallback detector ({detail})."
         ) from exc
 
 
@@ -277,8 +289,9 @@ def detect_and_annotate_image(
     try:
         raw_results = detector.detect_emotions(image_bgr)
     except Exception as exc:
+        detail = _log_detector_exception("Primary FER model inference failed", exc)
         raise EmotionDetectorError(
-            "Emotion detection failed while running the primary FER model."
+            f"Emotion detection failed while running the primary FER model ({detail})."
         ) from exc
 
     fallback_warning: str | None = None
@@ -288,9 +301,10 @@ def detect_and_annotate_image(
         try:
             raw_results = get_fallback_detector().detect_emotions(image_bgr)
             used_mtcnn = raw_results is not None and len(raw_results) > 0
-        except Exception:
+        except Exception as exc:
+            detail = _log_detector_exception("MTCNN fallback detector failed", exc)
             fallback_warning = (
-                "MTCNN fallback detector encountered an error; continuing with primary detection result."
+                f"MTCNN fallback detector encountered an error ({detail}); continuing with primary detection result."
             )
             raw_results = []
 

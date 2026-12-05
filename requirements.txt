@@ -3,6 +3,7 @@
 numpy==1.26.4
 pandas==2.2.2
 opencv-contrib-python==4.11.0.86
+setuptools<82
 fer==22.4.0
 tensorflow==2.21.0
 keras==3.14.1
