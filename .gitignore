@@ -1,0 +1,109 @@
+# ==========================================
+# AI Emotion Detection Robot - .gitignore
+# ==========================================
+
+# Python Cache Files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python Packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+wheels/
+pip-wheel-metadata/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Streamlit Secrets & Local Environment
+.streamlit/secrets.toml
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# API Keys & Credentials
+secrets.toml
+credentials.json
+service-account*.json
+*.pem
+*.key
+
+# MongoDB Local Files
+mongodb_data/
+mongo_data/
+
+# Model & Machine Learning Cache
+.keras/
+.cache/
+__model_cache__/
+*.h5
+*.keras
+*.pb
+*.tflite
+*.onnx
+
+# Temporary Uploaded Images
+temp/
+tmp/
+uploads/
+temp_uploads/
+*.tmp
+
+# Logs
+*.log
+logs/
+
+# Backups & Scratch Files
+backups/
+*.bak
+*.backup
+scratch/
+*.swp
+*.swo
+
+# IDE & Editors
+.vscode/
+.idea/
+*.code-workspace
+
+# Operating System
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Node.js (if used for tooling)
+node_modules/
+
+# Local Database Files
+*.sqlite
+*.sqlite3
+*.db
+
+# Generated Reports
+reports/generated/
+exports/
+
+# Keep required example configuration files
+!.streamlit/secrets.toml.example
+!requirements.txt
+!README.md

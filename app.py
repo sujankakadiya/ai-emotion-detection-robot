@@ -1,375 +1,151 @@
+from __future__ import annotations
+
+import html
+
 import streamlit as st
-import cv2
-import numpy as np
-from fer import FER
-import pyttsx3
-import random
-
-
-# =========================================
-# TEXT TO SPEECH ENGINE
-# =========================================
-
-tts_engine = pyttsx3.init()
-
-tts_engine.setProperty('rate', 160)
-
-
-# =========================================
-# SPEAK FUNCTION
-# =========================================
-
-def speak_response(text):
-
-    try:
-
-        if tts_engine._inLoop:
-
-            tts_engine.endLoop()
-
-    except:
-
-        pass
-
-    tts_engine.say(text)
-
-    tts_engine.runAndWait()
-
-
-# =========================================
-# FER EMOTION DETECTOR
-# =========================================
-
-detector = FER(mtcnn=True)
-
-
-# =========================================
-# STREAMLIT PAGE
-# =========================================
 
 st.set_page_config(
-
-    page_title="AI Emotion Robot",
-
-    page_icon="🤖"
-
+    page_title="EmotionAI — AI Emotion Detection Robot",
+    page_icon="🤖",
+    layout="wide",
+    initial_sidebar_state="expanded",
 )
 
-
-st.title("🤖 AI Emotion Detection Robot")
-
-st.subheader(
-
-    "Capture Your Face and Detect Emotion Using AI"
-
+from auth.login import render_login_page
+from auth.session import clear_session, init_session_state, is_authenticated, require_authentication
+from auth.signup import render_signup_page
+from database.connection import (
+    DatabaseConfigurationError,
+    DatabaseConnectionError,
+    DatabaseOperationError,
+    get_database,
 )
+from pages.achievements import render_achievements_page
+from pages.ai_assistant import render_ai_assistant_page
+from pages.analytics import render_analytics_page
+from pages.dashboard import render_dashboard_page
+from pages.emotion_detection import render_emotion_detection_page
+from pages.history import render_history_page
+from pages.profile import render_profile_page
+from pages.reports import render_reports_page
+from ui.styles import apply_custom_css
 
-st.write("System Running Successfully ✅")
-
-
-# =========================================
-# EMOJIS
-# =========================================
-
-emotion_emojis = {
-
-    "happy": "😄",
-
-    "sad": "😢",
-
-    "angry": "😠",
-
-    "neutral": "😐",
-
-    "surprise": "😲",
-
-    "fear": "😨",
-
-    "disgust": "🤢"
-
-}
+apply_custom_css()
+init_session_state()
 
 
-# =========================================
-# EMOTION RESPONSES
-# =========================================
+def _connect_database():
+    """Attempt to obtain the MongoDB database connection safely."""
+    try:
+        return get_database(), None
+    except (DatabaseConfigurationError, DatabaseConnectionError, DatabaseOperationError) as exc:
+        return None, str(exc)
 
-emotion_responses = {
 
-    "happy": [
-
-        "You look very happy today.",
-
-        "Keep smiling and enjoy your day.",
-
-        "Your happiness is inspiring.",
-
-        "Stay positive and cheerful."
-
-    ],
-
-    "sad": [
-
-        "You seem a little sad.",
-
-        "Everything will become okay.",
-
-        "Stay strong and calm.",
-
-        "Better days are coming."
-
-    ],
-
-    "angry": [
-
-        "You seem angry right now.",
-
-        "Take a deep breath and relax.",
-
-        "Stay calm and peaceful.",
-
-        "Control your emotions carefully."
-
-    ],
-
-    "neutral": [
-
-        "You look calm and focused.",
-
-        "Your mood seems balanced.",
-
-        "Stay productive and positive.",
-
-        "You seem peaceful today."
-
-    ],
-
-    "surprise": [
-
-        "Wow, you look surprised.",
-
-        "That reaction seems unexpected.",
-
-        "Hope it is good news.",
-
-        "Life is full of surprises."
-
-    ],
-
-    "fear": [
-
-        "You seem worried.",
-
-        "Relax and trust yourself.",
-
-        "Stay brave and confident.",
-
-        "Take deep breaths slowly."
-
-    ],
-
-    "disgust": [
-
-        "You seem uncomfortable.",
-
-        "Take care of yourself.",
-
-        "Stay relaxed and calm.",
-
-        "Take a short break."
-
+def _render_sidebar(user_name: str, user_email: str) -> str:
+    """Render the dark SaaS sidebar navigation and logout button."""
+    nav_items = [
+        ("Dashboard", "🏠 Dashboard"),
+        ("Emotion Detection", "📸 Multi-Face Detection"),
+        ("AI Emotion Assistant", "🤖 AI Emotion Assistant"),
+        ("Emotion Reports", "📑 Emotion Reports"),
+        ("History", "🗂️ Emotion History"),
+        ("Analytics", "📈 Analytics"),
+        ("Achievements & Badges", "🏆 Achievements & Badges"),
+        ("Profile", "👤 Profile"),
     ]
-}
 
-
-# =========================================
-# CAMERA INPUT
-# =========================================
-
-picture = st.camera_input(
-
-    "📸 Capture Your Face"
-
-)
-
-
-# =========================================
-# PROCESS IMAGE
-# =========================================
-
-if picture is not None:
-
-
-    # Convert image to OpenCV format
-
-    file_bytes = np.asarray(
-
-        bytearray(picture.read()),
-
-        dtype=np.uint8
-
-    )
-
-
-    image = cv2.imdecode(
-
-        file_bytes,
-
-        cv2.IMREAD_COLOR
-
-    )
-
-
-    # Convert BGR to RGB
-
-    rgb_image = cv2.cvtColor(
-
-        image,
-
-        cv2.COLOR_BGR2RGB
-
-    )
-
-
-    # Detect emotions
-
-    results = detector.detect_emotions(
-
-        rgb_image
-
-    )
-
-
-    # If face detected
-
-    if results:
-
-
-        result = results[0]
-
-        emotions = result["emotions"]
-
-
-        # Get highest confidence emotion
-
-        emotion = max(
-
-            emotions,
-
-            key=emotions.get
-
+    with st.sidebar:
+        st.markdown("## 🤖 EmotionAI")
+        st.caption("Facial Expression Intelligence")
+        safe_name = html.escape(user_name or "User")
+        safe_email = html.escape(user_email or "")
+        st.markdown(
+            f"""
+            <div class="sidebar-profile-box">
+                <div class="sidebar-profile-name">👤 {safe_name}</div>
+                <div class="sidebar-profile-email">{safe_email}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
+        current_page = st.session_state.get("current_page", "Dashboard")
+        for page_key, page_label in nav_items:
+            btn_type = "primary" if current_page == page_key else "secondary"
+            if st.button(page_label, key=f"nav_{page_key}", type=btn_type, use_container_width=True):
+                st.session_state["current_page"] = page_key
+                st.rerun()
 
-        confidence = emotions[emotion]
+        st.markdown("---")
+        if st.button("🚪 Logout", key="sidebar_logout_btn", use_container_width=True):
+            clear_session()
+            st.rerun()
 
-
-        # Face Box
-
-        x, y, w, h = result["box"]
-
-
-        cv2.rectangle(
-
-            rgb_image,
-
-            (x, y),
-
-            (x + w, y + h),
-
-            (0, 255, 0),
-
-            2
-
-        )
+    return st.session_state.get("current_page", "Dashboard")
 
 
-        # Emotion label on image
+def main() -> None:
+    db, db_error = _connect_database()
 
-        cv2.putText(
-
-            rgb_image,
-
-            emotion,
-
-            (x, y - 10),
-
-            cv2.FONT_HERSHEY_SIMPLEX,
-
-            1,
-
-            (0, 255, 0),
-
-            2
-
-        )
-
-
-        # Show image
-
-        st.image(
-
-            rgb_image,
-
-            channels="RGB"
-
-        )
-
-
-        # Emoji
-
-        emoji = emotion_emojis.get(
-
-            emotion,
-
-            "🙂"
-
-        )
-
-
-        # Random response
-
-        response = random.choice(
-
-            emotion_responses.get(
-
-                emotion,
-
-                ["You are doing great."]
+    if db_error:
+        st.error(f"Database Status: {db_error}")
+        with st.expander("How to configure MongoDB Atlas secrets"):
+            st.markdown(
+                """
+                1. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`.
+                2. Replace `YOUR_MONGODB_ATLAS_CONNECTION_STRING` with your MongoDB Atlas SRV URI.
+                3. Keep `MONGODB_DATABASE = "emotion_robot"` (or your preferred database name).
+                4. Restart the Streamlit app.
+                """
             )
 
-        )
+    # Server-side authentication gate
+    if not is_authenticated():
+        auth_view = st.session_state.get("auth_view", "login")
+        if auth_view == "signup":
+            render_signup_page(db)
+        else:
+            render_login_page(db)
+        return
 
+    if db is None:
+        st.warning("Database connection is required for protected pages. Please check your configuration.")
+        if st.button("Sign Out", key="db_missing_signout_btn"):
+            clear_session()
+            st.rerun()
+        return
 
-        # Show emotion
+    verified_user = require_authentication(db)
+    if verified_user is None:
+        st.warning("Session could not be verified. Please sign in again.")
+        render_login_page(db)
+        return
 
-        st.success(
+    user_name = str(verified_user.get("full_name", "User"))
+    user_email = str(verified_user.get("email", ""))
 
-            f"{emoji} Detected Emotion: "
-            f"{emotion} "
-            f"({confidence:.2f})"
+    selected_page = _render_sidebar(user_name=user_name, user_email=user_email)
 
-        )
-
-
-        # Show response
-
-        st.info(
-
-            f"🤖 AI Assistant: {response}"
-
-        )
-
-
-        # Speak response
-
-        speak_response(response)
-
-
+    if selected_page == "Dashboard":
+        render_dashboard_page(db, verified_user)
+    elif selected_page == "Emotion Detection":
+        render_emotion_detection_page(db, verified_user)
+    elif selected_page == "AI Emotion Assistant":
+        render_ai_assistant_page(db, verified_user)
+    elif selected_page == "Emotion Reports":
+        render_reports_page(db, verified_user)
+    elif selected_page == "History":
+        render_history_page(db, verified_user)
+    elif selected_page == "Analytics":
+        render_analytics_page(db, verified_user)
+    elif selected_page == "Achievements & Badges":
+        render_achievements_page(db, verified_user)
+    elif selected_page == "Profile":
+        render_profile_page(db, verified_user)
     else:
+        render_dashboard_page(db, verified_user)
 
-        st.error(
 
-            "❌ No face detected. Please try again."
-
-        )
+if __name__ == "__main__":
+    main()
